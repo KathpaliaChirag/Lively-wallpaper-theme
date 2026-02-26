@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>htop // SYSTEM MONITOR</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Share+Tech+Mono&display=swap');
+
+  :root {
+    --bg: #050a12;
+    --panel: rgba(8, 16, 32, 0.85);
+    --border: rgba(0, 240, 255, 0.08);
+    --border-bright: rgba(0, 240, 255, 0.2);
+    --cyan: #00f0ff;
+    --cyan-dim: #0a7a82;
+    --green: #39ff85;
+    --green-dim: #1a6b3a;
+    --blue: #4a8eff;
+    --blue-dim: #1a3a6e;
+    --red: #ff3860;
+    --red-dim: #6e1a2a;
+    --yellow: #ffc940;
+    --magenta: #c77dff;
+    --orange: #ff8c42;
+    --white: #e8f0ff;
+    --gray: #3a4a6a;
+    --gray-dim: #1a2236;
+    --text: #8899bb;
+    --bar-bg: rgba(20, 30, 50, 0.8);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow: hidden;
+    width: 100vw;
+    height: 100vh;
+    cursor: default;
+    user-select: none;
+  }
+
+  #bg-canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 0; }
+
+  #gradient-overlay {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background:
+      radial-gradient(ellipse at 15% 20%, rgba(0,240,255,0.03) 0%, transparent 50%),
+      radial-gradient(ellipse at 85% 80%, rgba(57,255,133,0.02) 0%, transparent 50%),
+      radial-gradient(ellipse at 50% 50%, rgba(5,10,18,0.6) 0%, transparent 100%);
+    z-index: 1; pointer-events: none;
+  }
+
+  #container {
+    position: relative; z-index: 10;
+    display: flex; flex-direction: column;
+    height: 100vh; padding: 12px 16px 8px;
+    opacity: 0;
+    animation: bootUp 2s ease forwards, flicker 8s ease-in-out infinite 3s;
+  }
+
+  @keyframes bootUp {
+    0%   { opacity: 0; filter: brightness(3) blur(2px); }
+    30%  { opacity: 0.6; filter: brightness(1.5) blur(0); }
+    100% { opacity: 1; filter: brightness(1) blur(0); }
+  }
+  @keyframes flicker {
+    0%, 100% { opacity: 1; } 92% { opacity: 1; } 93% { opacity: 0.88; } 94% { opacity: 1; }
+  }
+
+  #title-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 4px 0 10px; border-bottom: 1px solid var(--border-bright);
+    margin-bottom: 10px; flex-shrink: 0;
+  }
+  #title-bar .title {
+    font-family: 'Share Tech Mono', monospace; font-size: 14px;
+    color: var(--cyan); letter-spacing: 4px; text-transform: uppercase;
+    text-shadow: 0 0 12px rgba(0,240,255,0.3);
+  }
+  #title-bar .hostname { font-size: 11px; color: var(--gray); letter-spacing: 2px; }
+  #title-bar .clock {
+    font-family: 'Share Tech Mono', monospace; font-size: 13px;
+    color: var(--green); text-shadow: 0 0 12px rgba(57,255,133,0.3); letter-spacing: 2px;
+  }
+
+  #meters-section {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 2px 40px; padding-bottom: 10px;
+    border-bottom: 1px solid var(--border); margin-bottom: 8px; flex-shrink: 0;
+  }
+
+  .meter-row { display: flex; align-items: center; height: 19px; gap: 5px; }
+  .meter-label {
+    font-family: 'Share Tech Mono', monospace; color: var(--cyan);
+    width: 32px; text-align: right; flex-shrink: 0; font-size: 11px; letter-spacing: 1px;
+  }
+  .meter-label.mem-label { color: var(--green); }
+  .meter-label.swp-label { color: var(--yellow); }
+  .meter-bracket { color: var(--gray-dim); font-size: 14px; }
+
+  .meter-bar-outer {
+    flex: 1; height: 12px; background: var(--bar-bg);
+    position: relative; overflow: hidden;
+    border: 1px solid var(--border); border-radius: 2px;
+  }
+  .meter-bar-outer::after {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 50%;
+    background: linear-gradient(180deg, rgba(255,255,255,0.04), transparent); pointer-events: none;
+  }
+  .meter-bar {
+    height: 100%; position: absolute; left: 0; top: 0;
+    transition: width 2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .bar-user { background: linear-gradient(90deg, var(--green-dim), var(--green)); z-index: 3; box-shadow: inset 0 0 8px rgba(57,255,133,0.2); }
+  .bar-sys  { background: linear-gradient(90deg, var(--red-dim), var(--red)); z-index: 2; }
+  .bar-nice { background: linear-gradient(90deg, var(--blue-dim), var(--blue)); z-index: 1; }
+  .bar-mem-used  { background: linear-gradient(90deg, var(--green-dim), var(--green)); z-index: 3; box-shadow: inset 0 0 8px rgba(57,255,133,0.15); }
+  .bar-mem-cache { background: linear-gradient(90deg, var(--blue-dim), rgba(74,142,255,0.5)); z-index: 2; }
+  .bar-swap      { background: linear-gradient(90deg, rgba(255,201,64,0.3), var(--yellow)); z-index: 3; }
+
+  .meter-pct { color: var(--white); font-size: 10px; width: 52px; text-align: right; flex-shrink: 0; font-weight: 500; letter-spacing: 0.5px; }
+
+  #summary {
+    display: flex; gap: 24px; padding: 6px 0;
+    border-bottom: 1px solid var(--border); margin-bottom: 6px;
+    flex-shrink: 0; flex-wrap: wrap; font-size: 11px; letter-spacing: 0.5px;
+  }
+  .stat-label { color: var(--cyan-dim); }
+  .stat-val   { color: var(--white); }
+  .stat-green { color: var(--green); }
+  .stat-dim   { color: var(--gray); }
+
+  #col-headers {
+    display: flex; padding: 3px 6px; flex-shrink: 0;
+    font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase;
+    background: linear-gradient(90deg, rgba(0,240,255,0.12), rgba(0,240,255,0.04), rgba(57,255,133,0.08));
+    border-top: 1px solid var(--border-bright); border-bottom: 1px solid var(--border-bright);
+    color: var(--cyan);
+  }
+  #col-headers span { display: inline-block; overflow: hidden; }
+
+  #process-list { flex: 1; overflow: hidden; font-size: 12px; }
+
+  .proc-row {
+    display: flex; padding: 0 6px; height: 19px; align-items: center;
+    border-bottom: 1px solid rgba(255,255,255,0.01); transition: background 0.3s ease;
+  }
+  .proc-row:nth-child(odd) { background: rgba(255,255,255,0.008); }
+  .proc-row.highlighted {
+    background: linear-gradient(90deg, rgba(0,240,255,0.1), rgba(0,240,255,0.03));
+    border-left: 2px solid var(--cyan); padding-left: 4px;
+  }
+  .proc-row span { display: inline-block; overflow: hidden; white-space: nowrap; }
+
+  .col-pid  { width: 60px; text-align: right; padding-right: 10px; color: var(--gray); font-size: 11px; }
+  .col-user { width: 85px; }
+  .col-pri  { width: 38px; text-align: right; padding-right: 6px; color: var(--gray); }
+  .col-ni   { width: 38px; text-align: right; padding-right: 6px; color: var(--gray); }
+  .col-virt { width: 72px; text-align: right; padding-right: 8px; color: var(--gray-dim); font-size: 11px; }
+  .col-res  { width: 72px; text-align: right; padding-right: 8px; font-size: 11px; }
+  .col-shr  { width: 65px; text-align: right; padding-right: 8px; color: var(--gray-dim); font-size: 11px; }
+  .col-s    { width: 24px; text-align: center; font-weight: 700; }
+  .col-cpu  { width: 62px; text-align: right; padding-right: 8px; font-weight: 500; }
+  .col-mem  { width: 55px; text-align: right; padding-right: 8px; }
+  .col-time { width: 95px; text-align: right; padding-right: 10px; color: var(--gray); font-size: 11px; }
+  .col-cmd  { flex: 1; }
+
+  .user-root { color: var(--red); }
+  .user-self { color: var(--green); }
+  .user-sys  { color: var(--magenta); }
+  .cpu-crit  { color: var(--red); text-shadow: 0 0 6px rgba(255,56,96,0.4); font-weight: 700; }
+  .cpu-high  { color: var(--orange); font-weight: 700; }
+  .cpu-med   { color: var(--yellow); }
+  .cpu-low   { color: var(--green); }
+  .cpu-idle  { color: var(--gray); }
+  .mem-high  { color: var(--yellow); }
+  .mem-low   { color: var(--text); }
+  .state-r   { color: var(--green); text-shadow: 0 0 12px rgba(57,255,133,0.3); }
+  .state-s   { color: var(--gray); }
+  .state-d   { color: var(--red); }
+  .cmd-app   { color: var(--white); }
+  .cmd-sys   { color: var(--text); }
+  .cmd-kern  { color: var(--gray); }
+
+  #footer {
+    display: flex; gap: 2px; padding: 6px 0 2px;
+    border-top: 1px solid var(--border-bright); flex-shrink: 0; flex-wrap: wrap; font-size: 11px;
+  }
+  .fkey { display: inline-flex; align-items: center; }
+  .fkey .key { color: var(--bg); background: var(--cyan); padding: 1px 5px; font-weight: 700; font-size: 10px; border-radius: 2px; }
+  .fkey .desc { color: var(--text); padding: 0 8px 0 3px; font-size: 11px; }
+
+  #scanlines {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(0,0,0,0.06) 3px, rgba(0,0,0,0.06) 4px);
+    z-index: 100;
+  }
+  #vignette {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.5) 100%);
+    z-index: 99;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="bg-canvas"></canvas>
+<div id="gradient-overlay"></div>
+<div id="scanlines"></div>
+<div id="vignette"></div>
+
+<div id="container">
+  <div id="title-bar">
+    <div><span class="title">htop</span><span class="hostname"> &mdash; ck@arch-workstation</span></div>
+    <div class="clock" id="clock"></div>
+  </div>
+  <div id="meters-section"></div>
+  <div id="summary"></div>
+  <div id="col-headers">
+    <span class="col-pid">PID</span><span class="col-user">USER</span><span class="col-pri">PRI</span>
+    <span class="col-ni">NI</span><span class="col-virt">VIRT</span><span class="col-res">RES</span>
+    <span class="col-shr">SHR</span><span class="col-s">S</span><span class="col-cpu">CPU%</span>
+    <span class="col-mem">MEM%</span><span class="col-time">TIME+</span><span class="col-cmd">Command</span>
+  </div>
+  <div id="process-list"></div>
+  <div id="footer">
+    <span class="fkey"><span class="key">F1</span><span class="desc">Help</span></span>
+    <span class="fkey"><span class="key">F2</span><span class="desc">Setup</span></span>
+    <span class="fkey"><span class="key">F3</span><span class="desc">Search</span></span>
+    <span class="fkey"><span class="key">F4</span><span class="desc">Filter</span></span>
+    <span class="fkey"><span class="key">F5</span><span class="desc">Tree</span></span>
+    <span class="fkey"><span class="key">F6</span><span class="desc">SortBy</span></span>
+    <span class="fkey"><span class="key">F7</span><span class="desc">Nice-</span></span>
+    <span class="fkey"><span class="key">F8</span><span class="desc">Nice+</span></span>
+    <span class="fkey"><span class="key">F9</span><span class="desc">Kill</span></span>
+    <span class="fkey"><span class="key">F10</span><span class="desc">Quit</span></span>
+  </div>
+</div>
+
+<script>
+const NUM_CPUS = 16, TOTAL_MEM_GB = 32, TOTAL_SWAP_GB = 8, UPDATE_INTERVAL = 2200;
+
+// ── Background ──
+const canvas = document.getElementById('bg-canvas');
+const ctx = canvas.getContext('2d');
+let gridOffset = 0;
+
+function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+const particles = Array.from({length: 40}, () => ({
+  x: Math.random() * 2000, y: Math.random() * 1200,
+  size: Math.random() * 1.5 + 0.5, speed: Math.random() * 0.4 + 0.1,
+  opacity: Math.random() * 0.15, phase: Math.random() * Math.PI * 2,
+}));
+
+function drawBg() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = 'rgba(0, 240, 255, 0.02)';
+  ctx.lineWidth = 0.5;
+  const gs = 60, off = gridOffset % gs;
+  for (let x = -gs + off; x < canvas.width + gs; x += gs) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+  for (let y = -gs + off * 0.5; y < canvas.height + gs; y += gs) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+  particles.forEach(p => {
+    ctx.fillStyle = `rgba(0, 240, 255, ${p.opacity})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+    p.y -= p.speed; p.x += Math.sin(p.y * 0.005) * 0.3;
+    p.opacity = 0.1 + Math.sin(Date.now() * 0.001 + p.phase) * 0.08;
+    if (p.y < -10) { p.y = canvas.height + 10; p.x = Math.random() * canvas.width; }
+  });
+  gridOffset += 0.15;
+  requestAnimationFrame(drawBg);
+}
+drawBg();
+
+// ── Clock ──
+function updateClock() {
+  const n = new Date();
+  document.getElementById('clock').textContent =
+    `${String(n.getHours()).padStart(2,'0')}:${String(n.getMinutes()).padStart(2,'0')}:${String(n.getSeconds()).padStart(2,'0')}`;
+}
+setInterval(updateClock, 1000); updateClock();
+
+// ── Process pool ──
+const APPS = [
+  { cmd: 'Google Chrome --type=renderer --field-trial-handle=3892', user: 'ck', baseCpu: 14, baseMem: 6.8, virt: 14200, cat: 'app' },
+  { cmd: 'Google Chrome --type=gpu-process --gpu-preferences=UA', user: 'ck', baseCpu: 5.2, baseMem: 3.1, virt: 8400, cat: 'app' },
+  { cmd: 'Google Chrome --type=renderer --enable-features=NetworkSvc', user: 'ck', baseCpu: 8.5, baseMem: 4.3, virt: 9800, cat: 'app' },
+  { cmd: 'Google Chrome --type=utility --utility-sub-type=storage', user: 'ck', baseCpu: 1.2, baseMem: 1.1, virt: 3200, cat: 'app' },
+  { cmd: 'Google Chrome Helper (Renderer)', user: 'ck', baseCpu: 3.8, baseMem: 2.4, virt: 5600, cat: 'app' },
+  { cmd: 'code --type=renderer --crashpad-handler-pid=4821', user: 'ck', baseCpu: 7.2, baseMem: 4.8, virt: 11200, cat: 'app' },
+  { cmd: 'code --ms-enable-electron-run-as-node /extensions/host', user: 'ck', baseCpu: 4.5, baseMem: 3.2, virt: 8600, cat: 'app' },
+  { cmd: 'node /vscode/extensions/typescript-language-features/srv', user: 'ck', baseCpu: 6.8, baseMem: 2.4, virt: 5200, cat: 'app' },
+  { cmd: 'code --type=gpu-process --enable-features=VaapiVideo', user: 'ck', baseCpu: 2.1, baseMem: 1.8, virt: 4800, cat: 'app' },
+  { cmd: 'Discord --type=renderer --enable-blink-features', user: 'ck', baseCpu: 4.2, baseMem: 3.5, virt: 7800, cat: 'app' },
+  { cmd: 'Discord --type=gpu-process', user: 'ck', baseCpu: 1.8, baseMem: 1.2, virt: 3400, cat: 'app' },
+  { cmd: 'Slack --type=renderer --js-flags=--ms-user-locale=en', user: 'ck', baseCpu: 3.5, baseMem: 2.9, virt: 6400, cat: 'app' },
+  { cmd: 'Telegram Desktop', user: 'ck', baseCpu: 1.2, baseMem: 0.8, virt: 2200, cat: 'app' },
+  { cmd: 'Spotify --type=renderer --enable-features=WebRTC', user: 'ck', baseCpu: 2.8, baseMem: 2.4, virt: 5800, cat: 'app' },
+  { cmd: 'Spotify --type=zygote --no-sandbox', user: 'ck', baseCpu: 0.4, baseMem: 0.6, virt: 1800, cat: 'app' },
+  { cmd: 'vlc --started-from-file ~/Movies/lecture.mp4', user: 'ck', baseCpu: 5.5, baseMem: 1.8, virt: 4200, cat: 'app' },
+  { cmd: 'obs --startreplaybuffer --multi', user: 'ck', baseCpu: 8.8, baseMem: 3.2, virt: 9200, cat: 'app' },
+  { cmd: 'python3 train.py --epochs=200 --batch=128 --lr=3e-4', user: 'ck', baseCpu: 68, baseMem: 11.2, virt: 22400, cat: 'app' },
+  { cmd: 'node ~/projects/webapp/node_modules/.bin/vite serve', user: 'ck', baseCpu: 3.2, baseMem: 1.6, virt: 3800, cat: 'app' },
+  { cmd: 'docker-compose up -d redis postgres nginx', user: 'ck', baseCpu: 1.5, baseMem: 2.2, virt: 3600, cat: 'app' },
+  { cmd: 'cargo build --release -j16', user: 'ck', baseCpu: 45, baseMem: 5.8, virt: 8400, cat: 'app' },
+  { cmd: 'npm run dev -- --host 0.0.0.0 --port 3000', user: 'ck', baseCpu: 2.8, baseMem: 1.4, virt: 2800, cat: 'app' },
+  { cmd: 'gcc -O2 -pthread -march=native simulator.c -o sim', user: 'ck', baseCpu: 22, baseMem: 1.8, virt: 3200, cat: 'app' },
+  { cmd: 'gem5.opt configs/se.py --cpu-type=O3CPU --caches', user: 'ck', baseCpu: 38, baseMem: 8.4, virt: 18200, cat: 'app' },
+  { cmd: 'python3 jupyter-lab --port=8888 --no-browser', user: 'ck', baseCpu: 1.8, baseMem: 2.8, virt: 4600, cat: 'app' },
+  { cmd: 'rust-analyzer ~/projects/parallax/', user: 'ck', baseCpu: 9.2, baseMem: 3.6, virt: 7200, cat: 'app' },
+  { cmd: 'steam -no-cef-sandbox -lognetapi', user: 'ck', baseCpu: 2.5, baseMem: 2.8, virt: 6800, cat: 'app' },
+  { cmd: '/usr/bin/zsh', user: 'ck', baseCpu: 0.0, baseMem: 0.1, virt: 32, cat: 'app' },
+  { cmd: 'tmux: server (/tmp/tmux-1000/default)', user: 'ck', baseCpu: 0.1, baseMem: 0.1, virt: 48, cat: 'app' },
+  { cmd: 'htop', user: 'ck', baseCpu: 0.6, baseMem: 0.2, virt: 42, cat: 'app' },
+  { cmd: 'neovim ~/projects/parallax/src/event_queue.rs', user: 'ck', baseCpu: 0.3, baseMem: 0.3, virt: 68, cat: 'app' },
+  { cmd: 'notion-app --type=renderer', user: 'ck', baseCpu: 3.1, baseMem: 2.6, virt: 7100, cat: 'app' },
+  { cmd: 'figma-linux --enable-features=UseOzonePlatform', user: 'ck', baseCpu: 6.4, baseMem: 4.2, virt: 9600, cat: 'app' },
+  { cmd: 'zoom --type=renderer --disable-databases', user: 'ck', baseCpu: 11.2, baseMem: 4.8, virt: 10800, cat: 'app' },
+  { cmd: '/usr/lib/systemd/systemd --system --deserialize 45', user: 'root', baseCpu: 0.2, baseMem: 0.3, virt: 168, cat: 'sys' },
+  { cmd: '/usr/lib/systemd/systemd-journald', user: 'root', baseCpu: 0.5, baseMem: 0.5, virt: 280, cat: 'sys' },
+  { cmd: '/usr/lib/systemd/systemd-logind', user: 'root', baseCpu: 0.0, baseMem: 0.1, virt: 120, cat: 'sys' },
+  { cmd: '/usr/bin/dbus-daemon --system --address=systemd:', user: 'dbus', baseCpu: 0.1, baseMem: 0.2, virt: 68, cat: 'sys' },
+  { cmd: '/usr/sbin/NetworkManager --no-daemon', user: 'root', baseCpu: 0.2, baseMem: 0.4, virt: 420, cat: 'sys' },
+  { cmd: '/usr/bin/pipewire', user: 'ck', baseCpu: 0.4, baseMem: 0.2, virt: 240, cat: 'sys' },
+  { cmd: '/usr/bin/wireplumber', user: 'ck', baseCpu: 0.1, baseMem: 0.3, virt: 280, cat: 'sys' },
+  { cmd: '/usr/lib/xorg/Xorg :0 -seat seat0 -auth /run/lightdm', user: 'root', baseCpu: 3.8, baseMem: 2.4, virt: 1800, cat: 'sys' },
+  { cmd: '/usr/bin/gnome-shell', user: 'ck', baseCpu: 4.2, baseMem: 3.5, virt: 5200, cat: 'sys' },
+  { cmd: '/usr/bin/dockerd -H fd:// --containerd=/run/containerd', user: 'root', baseCpu: 0.8, baseMem: 1.2, virt: 3800, cat: 'sys' },
+  { cmd: '/usr/bin/containerd', user: 'root', baseCpu: 0.4, baseMem: 0.8, virt: 1600, cat: 'sys' },
+  { cmd: '/usr/lib/polkit-1/polkitd --no-debug', user: 'root', baseCpu: 0.0, baseMem: 0.2, virt: 240, cat: 'sys' },
+  { cmd: '/usr/sbin/thermald --systemd --dbus-enable', user: 'root', baseCpu: 0.1, baseMem: 0.1, virt: 64, cat: 'sys' },
+  { cmd: '/usr/bin/nvidia-persistenced --user nvidia', user: 'root', baseCpu: 0.3, baseMem: 0.4, virt: 520, cat: 'sys' },
+  { cmd: '[kworker/u32:2-flush-259:0]', user: 'root', baseCpu: 0.3, baseMem: 0.0, virt: 0, cat: 'kern' },
+  { cmd: '[kworker/0:1-events]', user: 'root', baseCpu: 0.1, baseMem: 0.0, virt: 0, cat: 'kern' },
+  { cmd: '[rcu_preempt]', user: 'root', baseCpu: 0.0, baseMem: 0.0, virt: 0, cat: 'kern' },
+  { cmd: '[irq/142-nvidia]', user: 'root', baseCpu: 0.2, baseMem: 0.0, virt: 0, cat: 'kern' },
+  { cmd: '[ksoftirqd/3]', user: 'root', baseCpu: 0.1, baseMem: 0.0, virt: 0, cat: 'kern' },
+  { cmd: '[watchdog/0]', user: 'root', baseCpu: 0.0, baseMem: 0.0, virt: 0, cat: 'kern' },
+];
+
+let cpuValues = Array.from({length: NUM_CPUS}, () => ({user:0,sys:0,nice:0}));
+let memUsed = TOTAL_MEM_GB * 0.6, memCache = TOTAL_MEM_GB * 0.15, swapUsed = TOTAL_SWAP_GB * 0.08;
+let processes = [], uptimeSeconds = 3600 * 7 + 1843, highlightedRow = 0, pidCounter = 1;
+
+const rand = (a,b) => a + Math.random() * (b - a);
+const clamp = (v,lo,hi) => Math.max(lo, Math.min(hi, v));
+const fmtMem = mb => mb >= 1024 ? (mb/1024).toFixed(1)+'G' : Math.round(mb)+'M';
+function fmtTime(s) {
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=Math.floor(s%60), cs=Math.floor(Math.random()*100);
+  return `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}.${String(cs).padStart(2,'0')}`;
+}
+function fmtUp(s) {
+  const d=Math.floor(s/86400), h=Math.floor((s%86400)/3600), m=Math.floor((s%3600)/60);
+  return d>0 ? `${d}d ${h}h${m}m` : `${h}h${m}m`;
+}
+
+function initProcs() {
+  processes = APPS.map(p => ({
+    pid: 100 + pidCounter++, user: p.user, pri: 20, ni: 0,
+    virt: p.virt + Math.floor(rand(-80,300)), res: Math.floor(p.virt * rand(0.25,0.65)),
+    shr: Math.floor(p.virt * rand(0.05,0.18)), state: p.baseCpu > 1.5 ? 'R' : 'S',
+    cpu: p.baseCpu, mem: p.baseMem, time: Math.floor(rand(10,24000)),
+    cmd: p.cmd, baseCpu: p.baseCpu, baseMem: p.baseMem, cat: p.cat,
+  }));
+}
+
+function updateSim() {
+  for (let i = 0; i < NUM_CPUS; i++) {
+    const base = rand(2,18), spike = Math.random()<0.1 ? rand(15,55) : 0;
+    cpuValues[i] = { user: clamp(base+spike,0,92), sys: clamp(rand(0.5,6),0,18), nice: clamp(rand(0,2.5),0,8) };
+  }
+  memUsed = clamp(memUsed + rand(-0.25,0.3), TOTAL_MEM_GB*0.45, TOTAL_MEM_GB*0.82);
+  memCache = clamp(memCache + rand(-0.1,0.1), TOTAL_MEM_GB*0.08, TOTAL_MEM_GB*0.22);
+  swapUsed = clamp(swapUsed + rand(-0.03,0.04), 0, TOTAL_SWAP_GB*0.2);
+
+  processes.forEach(p => {
+    const j=rand(0.6,1.5), sp=Math.random()<0.06?rand(3,18):0;
+    p.cpu = clamp(p.baseCpu*j+sp,0,100);
+    p.mem = clamp(p.baseMem*rand(0.88,1.12),0,25);
+    p.res = Math.floor((p.virt||100)*rand(0.25,0.65));
+    p.state = p.cpu>2?'R':(Math.random()<0.97?'S':'D');
+    p.time += p.cpu>0.5?Math.floor(rand(1,4)):0;
+  });
+  processes.sort((a,b) => b.cpu - a.cpu);
+  highlightedRow = Math.random()<0.25 ? Math.floor(rand(0,6)) : highlightedRow;
+  uptimeSeconds += Math.floor(UPDATE_INTERVAL/1000);
+}
+
+function renderMeters() {
+  const el = document.getElementById('meters-section');
+  let h = '';
+  for (let i = 0; i < NUM_CPUS; i++) {
+    const c = cpuValues[i], t = c.user+c.sys+c.nice;
+    h += `<div class="meter-row">
+      <span class="meter-label">${String(i).padStart(2,' ')}</span><span class="meter-bracket">[</span>
+      <div class="meter-bar-outer">
+        <div class="meter-bar bar-nice" style="width:${c.user+c.sys+c.nice}%"></div>
+        <div class="meter-bar bar-sys" style="width:${c.user+c.sys}%"></div>
+        <div class="meter-bar bar-user" style="width:${c.user}%"></div>
+      </div>
+      <span class="meter-bracket">]</span><span class="meter-pct">${t.toFixed(1)}%</span></div>`;
+  }
+  const mp=(memUsed/TOTAL_MEM_GB*100), cp=((memUsed+memCache)/TOTAL_MEM_GB*100), sp=(swapUsed/TOTAL_SWAP_GB*100);
+  h += `<div class="meter-row"><span class="meter-label mem-label">Mem</span><span class="meter-bracket">[</span>
+    <div class="meter-bar-outer"><div class="meter-bar bar-mem-cache" style="width:${cp}%"></div><div class="meter-bar bar-mem-used" style="width:${mp}%"></div></div>
+    <span class="meter-bracket">]</span><span class="meter-pct">${memUsed.toFixed(1)}/${TOTAL_MEM_GB}G</span></div>`;
+  h += `<div class="meter-row"><span class="meter-label swp-label">Swp</span><span class="meter-bracket">[</span>
+    <div class="meter-bar-outer"><div class="meter-bar bar-swap" style="width:${sp}%"></div></div>
+    <span class="meter-bracket">]</span><span class="meter-pct">${swapUsed.toFixed(1)}/${TOTAL_SWAP_GB}G</span></div>`;
+  el.innerHTML = h;
+}
+
+function renderSummary() {
+  const el = document.getElementById('summary');
+  const t=processes.length, r=processes.filter(p=>p.state==='R').length;
+  const l1=(cpuValues.reduce((s,c)=>s+c.user+c.sys,0)/NUM_CPUS/100*NUM_CPUS).toFixed(2);
+  el.innerHTML = `<span><span class="stat-label">Tasks: </span><span class="stat-val">${t}</span><span class="stat-dim">, </span><span class="stat-green">${r} running</span><span class="stat-dim">, ${t-r} sleeping</span></span>
+    <span><span class="stat-label">Load: </span><span class="stat-val">${l1}</span> <span class="stat-dim">${(l1*rand(0.82,0.98)).toFixed(2)} ${(l1*rand(0.65,0.88)).toFixed(2)}</span></span>
+    <span><span class="stat-label">Uptime: </span><span class="stat-val">${fmtUp(uptimeSeconds)}</span></span>`;
+}
+
+function renderProcs() {
+  const el = document.getElementById('process-list');
+  const max = Math.floor(el.clientHeight/19), vis = processes.slice(0,max);
+  let h = '';
+  vis.forEach((p,i) => {
+    const cc=p.cpu>30?'cpu-crit':p.cpu>10?'cpu-high':p.cpu>3?'cpu-med':p.cpu>0.5?'cpu-low':'cpu-idle';
+    const sc=p.state==='R'?'state-r':p.state==='D'?'state-d':'state-s';
+    const uc=p.user==='root'?'user-root':p.user==='ck'?'user-self':'user-sys';
+    const dc=p.cat==='app'?'cmd-app':p.cat==='kern'?'cmd-kern':'cmd-sys';
+    const mc=p.mem>4?'mem-high':'mem-low';
+    const rc=i===highlightedRow?'proc-row highlighted':'proc-row';
+    h += `<div class="${rc}"><span class="col-pid">${p.pid}</span><span class="col-user ${uc}">${p.user}</span><span class="col-pri">${p.pri}</span><span class="col-ni">${p.ni}</span><span class="col-virt">${fmtMem(p.virt)}</span><span class="col-res">${fmtMem(p.res)}</span><span class="col-shr">${fmtMem(p.shr)}</span><span class="col-s ${sc}">${p.state}</span><span class="col-cpu ${cc}">${p.cpu.toFixed(1)}</span><span class="col-mem ${mc}">${p.mem.toFixed(1)}</span><span class="col-time">${fmtTime(p.time)}</span><span class="col-cmd ${dc}">${p.cmd}</span></div>`;
+  });
+  el.innerHTML = h;
+}
+
+function tick() { updateSim(); renderMeters(); renderSummary(); renderProcs(); }
+initProcs(); tick(); setInterval(tick, UPDATE_INTERVAL);
+window.addEventListener('resize', renderProcs);
+</script>
+</body>
+</html>
